@@ -1,0 +1,1199 @@
+﻿<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>fire.sh — TUI Flame Lab</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background-color: #050505;
+    overflow: hidden;
+    font-family: 'Cascadia Mono', 'JetBrains Mono', 'Fira Code', 'SFMono-Regular', 'Consolas', 'Liberation Mono', monospace;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+
+  #screen {
+    width: 100%;
+    height: 100%;
+    position: relative;
+    touch-action: none;
+  }
+
+  /* TUI 느낌의 미세한 CRT 스캔라인 & 비네팅 */
+  #screen::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 20;
+    background:
+      repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.14) 0px,
+        rgba(0, 0, 0, 0.14) 1px,
+        transparent 1px,
+        transparent 2px
+      ),
+      radial-gradient(ellipse at center, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+  }
+
+  pre#fire {
+    width: 100%;
+    height: 100%;
+    font-size: 14px;
+    line-height: 1.0;
+    letter-spacing: 0px;
+    white-space: pre;
+    overflow: hidden;
+    margin: 0;
+    padding: 0;
+    background: #050505;
+    touch-action: none;
+  }
+
+  /* 상단 TUI 컨트롤 레이어 */
+  #tui-hud {
+    position: fixed;
+    top: 8px;
+    left: 10px;
+    z-index: 15;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    line-height: 1.25;
+    color: #d4d4d4;
+    pointer-events: auto;
+    max-width: calc(100vw - 20px);
+  }
+
+  .tui-box {
+    background: rgba(10, 10, 12, 0.92);
+    border: 1px solid #444;
+    color: #e5e5e5;
+    padding: 2px 7px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color 0.1s ease, color 0.1s ease;
+  }
+
+  .tui-box:hover {
+    border-color: #999;
+    color: #fff;
+  }
+
+  .tui-box.active {
+    border-color: #ffd166;
+    color: #ffd166;
+  }
+
+  .tui-toolbar {
+    display: none;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .tui-toolbar.open {
+    display: flex;
+  }
+
+  .tui-elements {
+    display: none;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+    background: rgba(10, 10, 12, 0.92);
+    border: 1px solid #444;
+    padding: 2px 6px;
+  }
+
+  .tui-elements.open {
+    display: flex;
+  }
+
+  .elem-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    color: #bbb;
+    font-family: inherit;
+    font-size: 12.5px;
+    padding: 1px 5px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .elem-btn:hover {
+    border-color: #666;
+    color: #fff;
+  }
+
+  .elem-btn.selected {
+    border-color: var(--el-color, #fff);
+    color: var(--el-color, #fff);
+    background: rgba(255, 255, 255, 0.06);
+  }
+
+  .tui-status {
+    background: rgba(10, 10, 12, 0.85);
+    border: 1px solid #2b2b2b;
+    color: #8f8f8f;
+    padding: 2px 7px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  #extinguished {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: #050505;
+    color: #888;
+    font-size: 14px;
+    padding: 16px;
+    white-space: pre;
+    z-index: 25;
+  }
+</style>
+</head>
+<body>
+<div id="screen">
+  <div id="tui-hud">
+    <button type="button" id="btn-menu" class="tui-box" aria-label="Toggle TUI Toolbar">[+]</button>
+
+    <div id="tui-toolbar" class="tui-toolbar">
+      <button type="button" id="btn-mode-flare" class="tui-box active" title="기본 플레어 모드">[^ FLARE]</button>
+      <button type="button" id="btn-mode-powder" class="tui-box" title="불꽃 반응 가루 및 색 섞기 모드">[# REACTION]</button>
+      <button type="button" id="btn-mode-wind" class="tui-box" title="바람으로 밀어내기 모드">[~ WIND]</button>
+      <button type="button" id="btn-mode-pulse" class="tui-box" title="화력 파동/펄스 모드">[! PULSE]</button>
+      <button type="button" id="btn-mode-log" class="tui-box" title="로그 파일 투척 모드">[=LOG]</button>
+
+      <div id="tui-elements" class="tui-elements"></div>
+    </div>
+
+    <div id="tui-status" class="tui-status">MODE: FLARE</div>
+  </div>
+
+  <pre id="fire"></pre>
+</div>
+
+<div id="extinguished">$ ./fire.sh
+[fire extinguished] — press R or Enter to relight</div>
+
+<script>
+(() => {
+  const CONFIG = {
+    fps: 20,              // -f fps (1-60)
+    height: 85,           // 기본 불 목표 높이(%)는 원래대로 85% 유지
+    flareRadius: 2,       // 기본 플레어 확산 반경
+    flareBoost: 8,        // 기본 플레어 화력 보너스
+    powderDose: 44,       // 한 번 뿌릴 때 가루 충전량
+    powderMaxCharge: 170, // 최대 누적 지속량
+    powderDecay: 1,       // 매 프레임 소진량
+    powderSpread: 2,      // 접촉 시 주변 번짐 반경
+    windRadius: 5,        // 바람 영향 반경(셀)
+    windStrength: 0.72,   // 바람으로 열/색상을 옆 칸으로 밀어내는 강도
+    pulseMaxRadius: 11,   // 펄스 파동 최대 반경(셀)
+    pulseSpeed: 1.45,     // 프레임당 파동 확장 속도
+    pulseStrength: 16,    // 파동 전면에 실리는 추가 화력
+    maxActiveLogs: 3,     // 동시 활성 로그 최대 개수 (초과 시 안 던짐)
+    logDurationSec: 25,   // 로그 파일이 타오르며 유지되는 시간(초)
+    logMinRadius: 14,     // 로그 가로 영향 반경 최소(셀)
+    logMaxRadius: 18,     // 로그 가로 영향 반경 최대(셀)
+    logCapBoost: 24,      // 중심부 플레어 상한 상승치
+    logHeatBoost: 11,     // 중심부 추가 불씨 열 공급 강도
+  };
+
+  const LOG_NAMES = [
+    'syslog.log',
+    'error.log',
+    'kernel.log',
+    'access.log',
+    'panic.log',
+    'worker.log',
+    '야근의_원인.log',
+  ];
+
+  // 주요 금속 불꽃 반응 스펙트럼 (RGB)
+  const ELEMENTS = [
+    { id: 'Na', name: 'Na(나트륨)',   color: '#ffe64d', rgb: [255, 230, 77] },
+    { id: 'K',  name: 'K(칼륨)',      color: '#c87dff', rgb: [200, 125, 255] },
+    { id: 'Cu', name: 'Cu(구리)',     color: '#2ec4b6', rgb: [46, 224, 196] },
+    { id: 'Li', name: 'Li(리튬)',     color: '#ff3b30', rgb: [255, 59, 48] },
+    { id: 'Sr', name: 'Sr(스트론튬)', color: '#ff1e56', rgb: [255, 30, 86] },
+    { id: 'Ba', name: 'Ba(바륨)',     color: '#aacc00', rgb: [170, 220, 40] },
+    { id: 'Ca', name: 'Ca(칼슘)',     color: '#ff7b00', rgb: [255, 123, 0] },
+    { id: 'Rb', name: 'Rb(루비듐)',   color: '#d90429', rgb: [217, 15, 65] },
+    { id: 'Cs', name: 'Cs(세슘)',     color: '#4895ef', rgb: [72, 149, 239] },
+  ];
+
+  const RAMP = ' .:^*xsS#$';
+  const MAX = 65;
+
+  const STOPS = [
+    [1,  130, 24, 18,  0,  0,  0, false],
+    [2,  155, 34, 22,  0,  0,  0, false],
+    [3,  180, 48, 28,  6,  1,  0, false],
+    [4,  200, 62, 32, 10,  2,  0, false],
+    [6,  222, 84, 38, 18,  5,  1, false],
+    [8,  232, 104, 42, 26,  8,  2, false],
+    [10, 238, 130, 48, 34, 11, 2, false],
+    [13, 255, 176, 64, 52, 18, 4, true],
+    [22, 255, 206, 104, 66, 25, 6, true],
+  ];
+
+  const glyph = new Array(MAX + 1);
+  const band = new Int16Array(MAX + 1);
+  const bandStyle = new Array(STOPS.length);
+
+  function buildPalette() {
+    glyph[0] = ' ';
+    band[0] = -1;
+
+    for (let s = 0; s < STOPS.length; s++) {
+      const [, r, g, b, gr, gg, gb, bold] = STOPS[s];
+      const fw = bold ? 'font-weight:bold;' : '';
+      const bg = (gr || gg || gb) ? `background:rgb(${gr},${gg},${gb});` : '';
+      bandStyle[s] = `${fw}color:rgb(${r},${g},${b});${bg}`;
+    }
+
+    let s = 0;
+    for (let v = 1; v <= MAX; v++) {
+      while (s + 1 < STOPS.length && v >= STOPS[s + 1][0]) {
+        s++;
+      }
+      band[v] = s;
+      glyph[v] = RAMP[v > 9 ? 9 : v];
+    }
+  }
+
+  // HUD & TUI 요소 참조
+  const btnMenu = document.getElementById('btn-menu');
+  const toolbarEl = document.getElementById('tui-toolbar');
+  const btnModeFlare = document.getElementById('btn-mode-flare');
+  const btnModePowder = document.getElementById('btn-mode-powder');
+  const btnModeWind = document.getElementById('btn-mode-wind');
+  const btnModePulse = document.getElementById('btn-mode-pulse');
+  const btnModeLog = document.getElementById('btn-mode-log');
+  const elementsEl = document.getElementById('tui-elements');
+  const statusEl = document.getElementById('tui-status');
+  const fireEl = document.getElementById('fire');
+  const extEl = document.getElementById('extinguished');
+
+  let toolbarOpen = false;
+  let mode = 'flare'; // 'flare' | 'powder' | 'wind' | 'pulse' | 'log'
+  let selectedElement = ELEMENTS[0];
+
+  function renderElementButtons() {
+    elementsEl.innerHTML = '';
+    for (const el of ELEMENTS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'elem-btn' + (el.id === selectedElement.id ? ' selected' : '');
+      btn.textContent = `[${el.id}]`;
+      btn.title = el.name;
+      btn.style.setProperty('--el-color', el.color);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        selectedElement = el;
+        mode = 'powder';
+        syncHud();
+      });
+      elementsEl.appendChild(btn);
+    }
+  }
+
+  function syncHud() {
+    btnMenu.textContent = toolbarOpen ? '[-]' : '[+]';
+    btnMenu.classList.toggle('active', toolbarOpen);
+    toolbarEl.classList.toggle('open', toolbarOpen);
+    elementsEl.classList.toggle('open', toolbarOpen && mode === 'powder');
+
+    btnModeFlare.classList.toggle('active', mode === 'flare');
+    btnModePowder.classList.toggle('active', mode === 'powder');
+    btnModeWind.classList.toggle('active', mode === 'wind');
+    btnModePulse.classList.toggle('active', mode === 'pulse');
+    btnModeLog.classList.toggle('active', mode === 'log');
+
+    for (const btn of elementsEl.querySelectorAll('.elem-btn')) {
+      btn.classList.toggle('selected', btn.title === selectedElement.name);
+    }
+
+    if (mode === 'flare') {
+      statusEl.textContent = 'MODE: FLARE (click/drag to boost)';
+      statusEl.style.color = '#8f8f8f';
+    } else if (mode === 'powder') {
+      statusEl.textContent = `MODE: REACTION + MIX [${selectedElement.name}] — click/drag to sprinkle`;
+      statusEl.style.color = selectedElement.color;
+    } else if (mode === 'wind') {
+      statusEl.textContent = 'MODE: WIND (drag across flame to push)';
+      statusEl.style.color = '#7dd3fc';
+    } else if (mode === 'pulse') {
+      statusEl.textContent = 'MODE: PULSE (click/drag to send heat shockwave)';
+      statusEl.style.color = '#fca5a5';
+    } else if (mode === 'log') {
+      statusEl.textContent = `MODE: LOG [${activeLogs.length}/${CONFIG.maxActiveLogs}, r=${CONFIG.logMinRadius}-${CONFIG.logMaxRadius}]`;
+      statusEl.style.color = '#fdba74';
+    }
+  }
+
+  btnMenu.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toolbarOpen = !toolbarOpen;
+    syncHud();
+  });
+
+  btnModeFlare.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mode = 'flare';
+    syncHud();
+  });
+
+  btnModePowder.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mode = 'powder';
+    toolbarOpen = true;
+    syncHud();
+  });
+
+  btnModeWind.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mode = 'wind';
+    syncHud();
+  });
+
+  btnModePulse.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mode = 'pulse';
+    syncHud();
+  });
+
+  btnModeLog.addEventListener('click', (e) => {
+    e.stopPropagation();
+    mode = 'log';
+    syncHud();
+  });
+
+  let rows = 24;
+  let cols = 80;
+  let stride = cols + 2;
+  let cellW = 8.4;
+  let cellH = 14;
+
+  // 기본 불(heat)과 추가 불(extraHeat)을 분리하여 기본 불은 원형 유지
+  let heat = new Int32Array(0);
+  let extraHeat = new Int32Array(0);
+
+  let tintCharge = new Int16Array(0);
+  let tintR = new Uint8Array(0);
+  let tintG = new Uint8Array(0);
+  let tintB = new Uint8Array(0);
+
+  const grains = [];
+  const pulses = [];
+
+  // 활성 로그 파일 리스트 (최대 3개, 초과 시 무시)
+  const activeLogs = [];
+  let nextLogId = 1;
+
+  let topRow = 0;
+  let bed = 0;
+  let goal = 0;
+  let flare = 24;
+  let frame = 0;
+  let running = true;
+  let timerId = null;
+  let lastFrameTime = performance.now();
+
+  const activePointers = new Map();
+
+  function measureCell() {
+    const probe = document.createElement('span');
+    probe.textContent = 'M';
+    probe.style.visibility = 'hidden';
+    probe.style.position = 'absolute';
+    probe.style.fontFamily = getComputedStyle(fireEl).fontFamily;
+    probe.style.fontSize = getComputedStyle(fireEl).fontSize;
+    probe.style.lineHeight = getComputedStyle(fireEl).lineHeight;
+    document.body.appendChild(probe);
+    const rect = probe.getBoundingClientRect();
+    probe.remove();
+    return {
+      w: rect.width || 8.4,
+      h: rect.height || 14,
+    };
+  }
+
+  function resize() {
+    const cell = measureCell();
+    cellW = cell.w;
+    cellH = cell.h;
+    cols = Math.max(10, Math.floor(window.innerWidth / cellW));
+    rows = Math.max(6, Math.floor(window.innerHeight / cellH));
+    stride = cols + 2;
+    const size = (rows + 1) * stride;
+    heat = new Int32Array(size);
+    extraHeat = new Int32Array(size);
+    tintCharge = new Int16Array(size);
+    tintR = new Uint8Array(size);
+    tintG = new Uint8Array(size);
+    tintB = new Uint8Array(size);
+    topRow = rows;
+    bed = rows * stride;
+    goal = rows - Math.floor((rows * CONFIG.height) / 100);
+    flare = Math.min(MAX, 24 + Math.floor(rows / 2));
+  }
+
+  function clientToGrid(clientX, clientY) {
+    const rect = fireEl.getBoundingClientRect();
+    const relX = Math.max(0, Math.min(rect.width - 1, clientX - rect.left));
+    const relY = Math.max(0, Math.min(rect.height - 1, clientY - rect.top));
+    const col = Math.max(0, Math.min(cols - 1, Math.floor(relX / cellW)));
+    const row = Math.max(0, Math.min(rows - 1, Math.floor(relY / cellH)));
+    return { col, row };
+  }
+
+  function injectFlareAt(col, row) {
+    const rMax = CONFIG.flareRadius;
+    const peak = flare + CONFIG.flareBoost;
+
+    for (let dy = -rMax; dy <= rMax; dy++) {
+      const r = row + dy;
+      if (r < 0 || r >= rows) continue;
+
+      for (let dx = -rMax; dx <= rMax; dx++) {
+        const c = col + dx;
+        if (c < 0 || c >= cols) continue;
+
+        const dist = Math.hypot(dx, dy);
+        if (dist > rMax + 0.35) continue;
+
+        const falloff = Math.max(0.25, 1 - dist / (rMax + 0.6));
+        const jitter = 0.85 + Math.random() * 0.3;
+        const val = Math.round(peak * falloff * jitter);
+        const idx = r * stride + 1 + c;
+
+        if (val > extraHeat[idx]) {
+          extraHeat[idx] = val;
+        }
+      }
+    }
+  }
+
+  function mixTintAtCell(idx, elemIdx, addCharge) {
+    const el = ELEMENTS[elemIdx];
+    if (!el || addCharge <= 0) return;
+
+    const [nr, ng, nb] = el.rgb;
+    const prevCharge = tintCharge[idx];
+
+    if (prevCharge > 0) {
+      const total = prevCharge + addCharge;
+      const mixRatio = Math.min(0.65, Math.max(0.28, addCharge / Math.max(1, total)));
+      tintR[idx] = Math.min(255, Math.round(tintR[idx] * (1 - mixRatio) + nr * mixRatio));
+      tintG[idx] = Math.min(255, Math.round(tintG[idx] * (1 - mixRatio) + ng * mixRatio));
+      tintB[idx] = Math.min(255, Math.round(tintB[idx] * (1 - mixRatio) + nb * mixRatio));
+      tintCharge[idx] = Math.min(
+        CONFIG.powderMaxCharge,
+        prevCharge + Math.round(addCharge * 0.75)
+      );
+    } else {
+      tintR[idx] = nr;
+      tintG[idx] = ng;
+      tintB[idx] = nb;
+      tintCharge[idx] = Math.min(CONFIG.powderMaxCharge, addCharge);
+    }
+  }
+
+  function sprinklePowderAt(col, row) {
+    const elemIdx = ELEMENTS.findIndex((e) => e.id === selectedElement.id);
+    const count = 7;
+
+    for (let i = 0; i < count; i++) {
+      grains.push({
+        x: col + (Math.random() - 0.5) * 2.2,
+        y: row + (Math.random() - 0.5) * 1.2,
+        vx: (Math.random() - 0.5) * 0.45,
+        vy: 0.55 + Math.random() * 0.55,
+        elemIdx,
+        charge: CONFIG.powderDose,
+      });
+    }
+
+    const centerIdx = row * stride + 1 + col;
+    if (heat[centerIdx] + extraHeat[centerIdx] > 0) {
+      mixTintAtCell(centerIdx, elemIdx, Math.round(CONFIG.powderDose * 0.45));
+    }
+  }
+
+  function applyTintAround(cCenter, rCenter, elemIdx, addCharge) {
+    const rad = CONFIG.powderSpread;
+    for (let dy = -rad; dy <= rad; dy++) {
+      const r = rCenter + dy;
+      if (r < 0 || r >= rows) continue;
+      for (let dx = -rad; dx <= rad; dx++) {
+        const c = cCenter + dx;
+        if (c < 0 || c >= cols) continue;
+        const dist = Math.hypot(dx, dy);
+        if (dist > rad + 0.3) continue;
+
+        const idx = r * stride + 1 + c;
+        if (heat[idx] + extraHeat[idx] > 0) {
+          const factor = Math.max(0.35, 1 - dist / (rad + 0.6));
+          mixTintAtCell(idx, elemIdx, Math.round(addCharge * factor));
+        }
+      }
+    }
+  }
+
+  function applyWindAt(col, row, vx, vy) {
+    const rad = CONFIG.windRadius;
+    const dirX = Math.abs(vx) > 0.15 ? Math.max(-2.5, Math.min(2.5, vx * 0.35)) : 0.85;
+    const dirY = Math.abs(vy) > 0.15 ? Math.max(-2.0, Math.min(2.0, vy * 0.25)) : -0.25;
+    const stepX = dirX >= 0 ? 1 : -1;
+
+    const nextHeat = new Int32Array(heat);
+    const nextExtra = new Int32Array(extraHeat);
+    const nextCharge = new Int16Array(tintCharge);
+    const nextR = new Uint8Array(tintR);
+    const nextG = new Uint8Array(tintG);
+    const nextB = new Uint8Array(tintB);
+
+    for (let dy = -rad; dy <= rad; dy++) {
+      const r = row + dy;
+      if (r < 0 || r >= rows) continue;
+
+      for (let dx = -rad; dx <= rad; dx++) {
+        const c = col + dx;
+        if (c < 0 || c >= cols) continue;
+
+        const dist = Math.hypot(dx, dy);
+        if (dist > rad) continue;
+
+        const falloff = (1 - dist / (rad + 0.5)) * CONFIG.windStrength;
+        const idx = r * stride + 1 + c;
+        const targetC = Math.max(0, Math.min(cols - 1, Math.round(c + dirX * (0.6 + falloff))));
+        const targetR = Math.max(0, Math.min(rows - 1, Math.round(r + dirY * falloff)));
+        const targetIdx = targetR * stride + 1 + targetC;
+
+        const pushedHeat = Math.floor(heat[idx] * falloff);
+        if (pushedHeat > 0) {
+          nextHeat[targetIdx] = Math.min(MAX, Math.max(nextHeat[targetIdx], pushedHeat));
+          nextHeat[idx] = Math.max(0, Math.floor(heat[idx] * (1 - falloff * 0.45)));
+        }
+
+        const pushedExtra = Math.floor(extraHeat[idx] * falloff);
+        if (pushedExtra > 0) {
+          nextExtra[targetIdx] = Math.max(nextExtra[targetIdx], pushedExtra);
+          nextExtra[idx] = Math.max(0, Math.floor(extraHeat[idx] * (1 - falloff * 0.45)));
+        }
+
+        if (tintCharge[idx] > 0) {
+          const movedCharge = Math.floor(tintCharge[idx] * Math.min(0.85, falloff + 0.2));
+          if (movedCharge > 0) {
+            if (nextCharge[targetIdx] > 0) {
+              nextR[targetIdx] = Math.round((nextR[targetIdx] + tintR[idx]) * 0.5);
+              nextG[targetIdx] = Math.round((nextG[targetIdx] + tintG[idx]) * 0.5);
+              nextB[targetIdx] = Math.round((nextB[targetIdx] + tintB[idx]) * 0.5);
+              nextCharge[targetIdx] = Math.min(CONFIG.powderMaxCharge, nextCharge[targetIdx] + movedCharge);
+            } else {
+              nextR[targetIdx] = tintR[idx];
+              nextG[targetIdx] = tintG[idx];
+              nextB[targetIdx] = tintB[idx];
+              nextCharge[targetIdx] = movedCharge;
+            }
+          }
+        }
+
+        const sideIdx = r * stride + 1 + Math.max(0, Math.min(cols - 1, c + stepX));
+        if (heat[idx] > 8 && Math.random() < falloff * 0.25) {
+          nextHeat[sideIdx] = Math.min(MAX, Math.max(nextHeat[sideIdx], Math.floor(heat[idx] * 0.7)));
+        }
+      }
+    }
+
+    heat = nextHeat;
+    extraHeat = nextExtra;
+    tintCharge = nextCharge;
+    tintR = nextR;
+    tintG = nextG;
+    tintB = nextB;
+  }
+
+  function spawnPulseAt(col, row) {
+    pulses.push({
+      col,
+      row,
+      radius: 0.8,
+      strength: CONFIG.pulseStrength,
+    });
+  }
+
+  function updatePulses() {
+    for (let i = pulses.length - 1; i >= 0; i--) {
+      const p = pulses[i];
+      const rMin = Math.max(0.4, p.radius - 1.3);
+      const rMax = p.radius + 0.8;
+
+      const minRow = Math.max(0, Math.floor(p.row - rMax));
+      const maxRow = Math.min(rows - 1, Math.ceil(p.row + rMax));
+      const minCol = Math.max(0, Math.floor(p.col - rMax));
+      const maxCol = Math.min(cols - 1, Math.ceil(p.col + rMax));
+
+      const atten = 1 - p.radius / (CONFIG.pulseMaxRadius + 1);
+      const waveHeat = Math.max(4, Math.round(p.strength * atten));
+
+      for (let r = minRow; r <= maxRow; r++) {
+        for (let c = minCol; c <= maxCol; c++) {
+          const dist = Math.hypot(c - p.col, r - p.row);
+          if (dist >= rMin && dist <= rMax) {
+            const ringFactor = 1 - Math.abs(dist - p.radius) / 1.4;
+            const boost = Math.round(waveHeat * Math.max(0.25, ringFactor));
+            const idx = r * stride + 1 + c;
+            if (heat[idx] + extraHeat[idx] > 0 || r > rows * 0.55) {
+              extraHeat[idx] = Math.max(extraHeat[idx], extraHeat[idx] + boost);
+            }
+          }
+        }
+      }
+
+      p.radius += CONFIG.pulseSpeed;
+      if (p.radius > CONFIG.pulseMaxRadius) {
+        pulses.splice(i, 1);
+      }
+    }
+  }
+
+  // 로그 파일 투척: 3개 차 있으면 이전 걸 지우지 않고 그냥 안 던짐
+  function throwLogAt(col, row) {
+    if (activeLogs.length >= CONFIG.maxActiveLogs) {
+      return;
+    }
+
+    const radiusX =
+      CONFIG.logMinRadius +
+      Math.floor(Math.random() * (CONFIG.logMaxRadius - CONFIG.logMinRadius + 1));
+    // 캠프파이어형: 세로 반경은 가로 반경보다 낮게(약 0.52배) 잡아 옆으로 넓고 위로는 덜 크게
+    const radiusY = Math.max(6, Math.round(radiusX * 0.52));
+    const fileName = LOG_NAMES[Math.floor(Math.random() * LOG_NAMES.length)];
+
+    activeLogs.push({
+      id: nextLogId++,
+      fileName,
+      x: col,
+      y: row,
+      vx: (Math.random() - 0.5) * 0.35,
+      vy: 0.45,
+      anchorCol: col,
+      anchorRow: row,
+      radiusX,
+      radiusY,
+      swayPhase: Math.random() * Math.PI * 2,
+      remainingSec: CONFIG.logDurationSec,
+      totalSec: CONFIG.logDurationSec,
+      state: 'flying',
+    });
+
+    if (mode === 'log') syncHud();
+  }
+
+  function updateLogs(dtSec) {
+    let changed = false;
+
+    for (let i = activeLogs.length - 1; i >= 0; i--) {
+      const lg = activeLogs[i];
+
+      if (lg.state === 'flying') {
+        lg.x += lg.vx;
+        lg.y += lg.vy;
+        lg.vy += 0.16;
+
+        const c = Math.max(0, Math.min(cols - 1, Math.round(lg.x)));
+        const r = Math.max(0, Math.min(rows - 1, Math.round(lg.y)));
+        const idx = r * stride + 1 + c;
+
+        // 가루처럼 실제 불꽃에 닿거나 바닥에 닿으면 거기서 멈추고 시작
+        if (heat[idx] > 1 || extraHeat[idx] > 1 || r >= rows - 1) {
+          lg.anchorCol = c;
+          lg.anchorRow = r;
+          lg.x = c;
+          lg.y = r;
+          lg.state = 'burning';
+          changed = true;
+        }
+      } else {
+        lg.remainingSec -= dtSec;
+        if (lg.remainingSec <= 0) {
+          activeLogs.splice(i, 1);
+          changed = true;
+          continue;
+        }
+
+        // 로그 불의 유동성: 흔들리는 중심축 + 출렁이는 기류 오프셋
+        lg.swayPhase += dtSec * 3.8 + (Math.random() - 0.5) * 0.35;
+        const driftX =
+          Math.sin(lg.swayPhase) * 1.9 +
+          Math.cos(lg.swayPhase * 0.63 + lg.id) * 1.1 +
+          (Math.random() - 0.5) * 1.4;
+        const driftY =
+          Math.sin(lg.swayPhase * 1.3) * 0.9 -
+          0.45 +
+          (Math.random() - 0.5) * 0.9;
+
+        const effCol = lg.anchorCol + driftX;
+        const effRow = lg.anchorRow + driftY;
+
+        const lifeRatio = Math.max(0, lg.remainingSec / lg.totalSec);
+        const rx = lg.radiusX;
+        const ry = lg.radiusY;
+
+        const minRow = Math.max(0, Math.floor(effRow - ry));
+        const maxRow = Math.min(rows - 1, Math.ceil(effRow + ry * 0.65));
+        const minCol = Math.max(0, Math.floor(effCol - rx));
+        const maxCol = Math.min(cols - 1, Math.ceil(effCol + rx));
+
+        for (let r = minRow; r <= maxRow; r++) {
+          for (let c = minCol; c <= maxCol; c++) {
+            // 옆으로 넓고 위로는 덜 큰 타원형 거리 계산 + 가장자리 물결 흔들림
+            const nx = (c - effCol) / rx;
+            const ny = (r - effRow) / ry;
+            const waveMod = 1 + 0.14 * Math.sin(lg.swayPhase + c * 0.35 - r * 0.5);
+            const normDist = Math.hypot(nx, ny) * waveMod;
+            if (normDist > 1) continue;
+
+            // 중심(0) -> 외곽(1) 감쇠
+            const radialFalloff = Math.pow(1 - normDist, 1.45);
+            const flicker = 0.72 + Math.random() * 0.52;
+            const strength = radialFalloff * lifeRatio * flicker;
+            if (strength <= 0.02) continue;
+
+            const idx = r * stride + 1 + c;
+            const boost = Math.round(CONFIG.logHeatBoost * strength);
+            if (r >= rows - 3 || heat[idx] + extraHeat[idx] > 0 || normDist < 0.55) {
+              extraHeat[idx] = Math.max(0, extraHeat[idx] + boost);
+            }
+          }
+        }
+      }
+    }
+
+    if (changed && mode === 'log') {
+      syncHud();
+    }
+  }
+
+  function getLocalFlareMax(col, row) {
+    let localMax = MAX;
+    for (const lg of activeLogs) {
+      if (lg.state !== 'burning') continue;
+      const swayX = lg.anchorCol + Math.sin(lg.swayPhase) * 1.4;
+      const swayY = lg.anchorRow + Math.cos(lg.swayPhase * 0.8) * 0.7;
+      const nx = (col - swayX) / lg.radiusX;
+      const ny = (row - swayY) / lg.radiusY;
+      const normDist = Math.hypot(nx, ny);
+      if (normDist > 1) continue;
+
+      const lifeRatio = Math.max(0, lg.remainingSec / lg.totalSec);
+      const radialFalloff = Math.pow(1 - normDist, 1.35);
+      // 천장 리밋 없음: 여러 로그 범위가 겹치면 상한이 그대로 누적됨
+      localMax += CONFIG.logCapBoost * radialFalloff * lifeRatio;
+    }
+    return localMax;
+  }
+
+  function updateGrains() {
+    for (let i = grains.length - 1; i >= 0; i--) {
+      const g = grains[i];
+      g.x += g.vx;
+      g.y += g.vy;
+      g.vy += 0.14;
+
+      const c = Math.round(g.x);
+      const r = Math.round(g.y);
+
+      if (c < 0 || c >= cols || r >= rows) {
+        grains.splice(i, 1);
+        continue;
+      }
+
+      if (r >= 0) {
+        const idx = r * stride + 1 + c;
+        if (heat[idx] + extraHeat[idx] > 1 || r >= rows - 1) {
+          applyTintAround(c, r, g.elemIdx, g.charge);
+          grains.splice(i, 1);
+        }
+      }
+    }
+  }
+
+  function decayTints() {
+    const total = (rows + 1) * stride;
+    for (let idx = 0; idx < total; idx++) {
+      if (tintCharge[idx] > 0) {
+        tintCharge[idx] = Math.max(0, tintCharge[idx] - CONFIG.powderDecay);
+      }
+    }
+  }
+
+  function applyActivePointers() {
+    if (activePointers.size === 0) return;
+    for (const pt of activePointers.values()) {
+      if (mode === 'flare') {
+        injectFlareAt(pt.col, pt.row);
+      } else if (mode === 'powder') {
+        sprinklePowderAt(pt.col, pt.row);
+      } else if (mode === 'wind') {
+        applyWindAt(pt.col, pt.row, pt.vx, pt.vy);
+        pt.vx *= 0.65;
+        pt.vy *= 0.65;
+      } else if (mode === 'pulse') {
+        if (pt.cooldown <= 0) {
+          spawnPulseAt(pt.col, pt.row);
+          pt.cooldown = 4;
+        } else {
+          pt.cooldown--;
+        }
+      }
+    }
+  }
+
+  function stoke(dtSec) {
+    // 원래 기본 불 화덕 로직 그대로 유지
+    for (let i = bed + 1; i <= bed + cols; i++) {
+      heat[i] = Math.floor((heat[i] * 3) / 4);
+    }
+
+    const sparks = Math.floor(cols / 11) + 1;
+    for (let n = sparks; n > 0; n--) {
+      const x = bed + 1 + Math.floor(Math.random() * cols);
+      heat[x] = flare;
+      if (x < bed + cols) {
+        heat[x + 1] = flare;
+      }
+    }
+
+    applyActivePointers();
+    updateLogs(dtSec);
+    updatePulses();
+    updateGrains();
+
+    if (frame % 4 === 0) {
+      if (topRow > goal && flare < MAX) flare++;
+      if (topRow < goal && flare > 12) flare--;
+    }
+  }
+
+  function getMixedCellStyle(v, rCol, gCol, bCol, charge, localCap) {
+    const denom = Math.max(MAX, localCap);
+    const heatScale = Math.min(1.45, 0.45 + (v / denom) * 0.95);
+    const chargeFade = Math.min(1, 0.45 + (charge / 45) * 0.55);
+
+    const r = Math.min(255, Math.round(rCol * heatScale * chargeFade));
+    const g = Math.min(255, Math.round(gCol * heatScale * chargeFade));
+    const b = Math.min(255, Math.round(bCol * heatScale * chargeFade));
+
+    const gr = Math.min(110, Math.round(rCol * 0.22 * heatScale * chargeFade));
+    const gg = Math.min(110, Math.round(gCol * 0.22 * heatScale * chargeFade));
+    const gb = Math.min(110, Math.round(bCol * 0.22 * heatScale * chargeFade));
+
+    const bold = v >= 13 ? 'font-weight:bold;' : '';
+    const bg = (gr || gg || gb) ? `background:rgb(${gr},${gg},${gb});` : '';
+    return `${bold}color:rgb(${r},${g},${b});${bg}`;
+  }
+
+  function getStandardCellStyle(v, localCap) {
+    if (v > MAX) {
+      const extraRatio = Math.min(1.5, (v - MAX) / Math.max(1, localCap - MAX || 25));
+      const r = 255;
+      const g = Math.min(255, Math.round(206 + 49 * extraRatio));
+      const b = Math.min(245, Math.round(104 + 130 * extraRatio));
+      const gr = Math.min(120, Math.round(66 + 48 * extraRatio));
+      const gg = Math.min(95, Math.round(25 + 55 * extraRatio));
+      const gb = Math.min(70, Math.round(6 + 40 * extraRatio));
+      return `font-weight:bold;color:rgb(${r},${g},${b});background:rgb(${gr},${gg},${gb});`;
+    }
+    const b = band[v];
+    return b >= 0 ? bandStyle[b] : '';
+  }
+
+  function buildLogOverlayMap() {
+    const map = new Map();
+    for (const lg of activeLogs) {
+      const cx = Math.round(lg.x);
+      const cy = Math.round(lg.y);
+      const secLeft = Math.max(0, Math.ceil(lg.remainingSec));
+      const label = lg.state === 'flying'
+        ? `[${lg.fileName}]`
+        : `[${lg.fileName}:${secLeft}s]`;
+      const startC = cx - Math.floor(label.length / 2);
+
+      const style = lg.state === 'flying'
+        ? 'font-weight:bold;color:#fde68a;background:rgb(45,22,4);'
+        : 'font-weight:bold;color:#fed7aa;background:rgb(60,18,4);';
+
+      for (let k = 0; k < label.length; k++) {
+        const c = startC + k;
+        if (c >= 0 && c < cols && cy >= 0 && cy < rows) {
+          map.set(cy * cols + c, { ch: label[k], style });
+        }
+      }
+    }
+    return map;
+  }
+
+  function burn() {
+    const lines = [];
+    let newBaseTop = rows;
+
+    const grainMap = new Map();
+    for (const g of grains) {
+      const gc = Math.round(g.x);
+      const gr = Math.round(g.y);
+      if (gr >= 0 && gr < rows && gc >= 0 && gc < cols) {
+        grainMap.set(gr * cols + gc, g.elemIdx);
+      }
+    }
+
+    const logMap = buildLogOverlayMap();
+
+    // 로그 불의 수평 흔들림(출렁임) 방향을 프레임마다 살짝 변화
+    const windShift = Math.sin(frame * 0.35) > 0.2 ? 1 : (Math.sin(frame * 0.35) < -0.2 ? -1 : 0);
+
+    for (let r = 0; r < rows; r++) {
+      let i = r * stride;
+      let j = i + stride + 1;
+      let lBase = heat[j];
+      let mBase = heat[j];
+      heat[j + cols] = heat[j + cols - 1];
+
+      let lExtra = extraHeat[j];
+      let mExtra = extraHeat[j];
+      extraHeat[j + cols] = extraHeat[j + cols - 1];
+
+      let rowBaseHot = 0;
+      let lastKey = '';
+      let rowHtml = '';
+      let spanOpen = false;
+
+      for (let c = 0; c < cols; c++) {
+        const nIdx = ++j;
+        const cellIdx = ++i;
+
+        // 1) 기본 불 확산 (원본 그대로)
+        const nBase = heat[nIdx];
+        const vBase = (heat[cellIdx] = (heat[cellIdx] + lBase + mBase + nBase) >> 2);
+        lBase = mBase;
+        mBase = nBase;
+        rowBaseHot |= vBase;
+
+        // 2) 추가 불 확산 + 흔들림 유동성
+        const nExtra = extraHeat[nIdx];
+        const avgExtra = (extraHeat[cellIdx] + lExtra + mExtra + nExtra) >> 2;
+        const vExtra = (extraHeat[cellIdx] = Math.floor(avgExtra * 0.92));
+
+        // 유동성을 위해 좌/우 인접 셀로 약간의 열 흔들림 전파
+        if (avgExtra > 3 && windShift !== 0 && c + windShift >= 0 && c + windShift < cols) {
+          const shiftIdx = cellIdx + windShift;
+          extraHeat[shiftIdx] = Math.max(extraHeat[shiftIdx], Math.floor(avgExtra * 0.28));
+        }
+
+        lExtra = mExtra;
+        mExtra = nExtra;
+
+        const v = vBase + vExtra;
+
+        let chg = tintCharge[cellIdx];
+        let cr = tintR[cellIdx];
+        let cg = tintG[cellIdx];
+        let cb = tintB[cellIdx];
+
+        if (chg <= 0 && v > 0) {
+          const leftIdx = cellIdx - 1;
+          const rightIdx = cellIdx + 1;
+          const downIdx = (r + 1 < rows) ? (cellIdx + stride) : -1;
+
+          let bestIdx = -1;
+          let bestChg = 6;
+          if ((tintCharge[leftIdx] || 0) > bestChg) {
+            bestChg = tintCharge[leftIdx];
+            bestIdx = leftIdx;
+          }
+          if ((tintCharge[rightIdx] || 0) > bestChg) {
+            bestChg = tintCharge[rightIdx];
+            bestIdx = rightIdx;
+          }
+          if (downIdx >= 0 && (tintCharge[downIdx] || 0) > bestChg) {
+            bestChg = tintCharge[downIdx];
+            bestIdx = downIdx;
+          }
+
+          if (bestIdx >= 0) {
+            chg = Math.floor(bestChg * 0.65);
+            cr = tintR[bestIdx];
+            cg = tintG[bestIdx];
+            cb = tintB[bestIdx];
+            tintCharge[cellIdx] = chg;
+            tintR[cellIdx] = cr;
+            tintG[cellIdx] = cg;
+            tintB[cellIdx] = cb;
+          }
+        }
+
+        const logCell = logMap.get(r * cols + c);
+        const grainElem = grainMap.get(r * cols + c);
+        const localCap = getLocalFlareMax(c, r);
+
+        let styleStr = '';
+        let outChar = glyph[v > 9 ? 9 : v];
+
+        if (logCell) {
+          styleStr = logCell.style;
+          outChar = logCell.ch;
+        } else if (grainElem !== undefined && grainElem >= 0) {
+          const el = ELEMENTS[grainElem];
+          styleStr = `font-weight:bold;color:${el.color};`;
+          outChar = '*';
+        } else if (v > 0 && chg > 0) {
+          styleStr = getMixedCellStyle(v, cr, cg, cb, chg, localCap);
+        } else {
+          styleStr = getStandardCellStyle(v, localCap);
+        }
+
+        if (styleStr !== lastKey) {
+          if (spanOpen) {
+            rowHtml += '</span>';
+            spanOpen = false;
+          }
+          if (styleStr) {
+            rowHtml += `<span style="${styleStr}">`;
+            spanOpen = true;
+          }
+          lastKey = styleStr;
+        }
+        rowHtml += outChar;
+      }
+
+      if (spanOpen) rowHtml += '</span>';
+      if (rowBaseHot && newBaseTop === rows) newBaseTop = r;
+      lines.push(rowHtml);
+    }
+
+    decayTints();
+    topRow = newBaseTop;
+    fireEl.innerHTML = lines.join('\n');
+  }
+
+  function tick() {
+    if (!running) return;
+    const nowMs = performance.now();
+    const dtSec = Math.min(0.25, Math.max(0.001, (nowMs - lastFrameTime) / 1000));
+    lastFrameTime = nowMs;
+
+    stoke(dtSec);
+    burn();
+    frame++;
+
+    const elapsed = performance.now() - nowMs;
+    const target = 1000 / CONFIG.fps;
+    const delay = Math.max(1, target - elapsed);
+    timerId = setTimeout(tick, delay);
+  }
+
+  fireEl.addEventListener('pointerdown', (e) => {
+    if (!running) return;
+    fireEl.setPointerCapture(e.pointerId);
+    const pt = clientToGrid(e.clientX, e.clientY);
+    activePointers.set(e.pointerId, {
+      col: pt.col,
+      row: pt.row,
+      vx: 0,
+      vy: 0,
+      cooldown: 0,
+    });
+
+    if (mode === 'flare') {
+      injectFlareAt(pt.col, pt.row);
+    } else if (mode === 'powder') {
+      sprinklePowderAt(pt.col, pt.row);
+    } else if (mode === 'wind') {
+      applyWindAt(pt.col, pt.row, 0, 0);
+    } else if (mode === 'pulse') {
+      spawnPulseAt(pt.col, pt.row);
+    } else if (mode === 'log') {
+      throwLogAt(pt.col, pt.row);
+    }
+  });
+
+  fireEl.addEventListener('pointermove', (e) => {
+    if (!running || !activePointers.has(e.pointerId)) return;
+    const prev = activePointers.get(e.pointerId);
+    const pt = clientToGrid(e.clientX, e.clientY);
+    const vx = pt.col - prev.col;
+    const vy = pt.row - prev.row;
+
+    activePointers.set(e.pointerId, {
+      col: pt.col,
+      row: pt.row,
+      vx,
+      vy,
+      cooldown: prev.cooldown,
+    });
+
+    if (mode === 'flare') {
+      injectFlareAt(pt.col, pt.row);
+    } else if (mode === 'powder') {
+      sprinklePowderAt(pt.col, pt.row);
+    } else if (mode === 'wind') {
+      applyWindAt(pt.col, pt.row, vx, vy);
+    }
+  });
+
+  function releasePointer(e) {
+    activePointers.delete(e.pointerId);
+  }
+
+  fireEl.addEventListener('pointerup', releasePointer);
+  fireEl.addEventListener('pointercancel', releasePointer);
+
+  window.addEventListener('keydown', (e) => {
+    if (running && (e.key === 'q' || e.key === 'Q')) {
+      running = false;
+      activePointers.clear();
+      clearTimeout(timerId);
+      fireEl.style.display = 'none';
+      extEl.style.display = 'block';
+    } else if (!running && (e.key === 'r' || e.key === 'R' || e.key === 'Enter')) {
+      running = true;
+      lastFrameTime = performance.now();
+      extEl.style.display = 'none';
+      fireEl.style.display = 'block';
+      resize();
+      tick();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    if (running) resize();
+  });
+
+  renderElementButtons();
+  syncHud();
+  buildPalette();
+  resize();
+  lastFrameTime = performance.now();
+  tick();
+})();
+</script>
+</body>
+</html>
